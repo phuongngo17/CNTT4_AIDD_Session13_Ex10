@@ -1,0 +1,48 @@
+Dưới đây là kết quả review phần triển khai tính năng lọc phòng theo số người, đối chiếu với yêu cầu trong feature-request.md (chỉ đọc và phân tích, không chỉnh sửa bất kỳ file nào).
+
+Lưu ý về Git: Thư mục dự án hiện không phải là Git repository (fatal: not a git repository), nên bản review này đánh giá trực tiếp trạng thái hiện tại của các file liên quan: roomFilter.js, index.js, RoomsView.jsx, styles.css, và room-filter.test.js.
+
+Tổng quan mức độ phát hiện
+Cao: 0
+Trung bình: 3
+Thấp: 3
+Chi tiết các phát hiện
+1. [Trung bình] Hiển thị sai thông báo "Không có phòng họp nào." khi chuyển từ số lớn sang input không hợp lệ
+Vị trí: RoomsView.jsx và RoomsView.jsx
+Vấn đề:
+Nếu người dùng nhập 50 (hợp lệ nhưng không có phòng nào đáp ứng) → rooms trở thành [].
+Sau đó người dùng gõ thêm chữ thành 50a (hoặc sửa thành -5) → parsedCapacity.valid là false và parsedCapacity.value là null.
+useEffect return sớm nên rooms vẫn giữ [], dẫn đến nhánh rooms.length === 0 rơi vào else (parsedCapacity.value === null) và hiển thị đồng thời:
+Thông báo lỗi đỏ: Vui lòng nhập số người dự họp là số nguyên dương (từ 1 trở lên).
+Dòng Không có phòng họp nào. — gây hiểu nhầm rằng hệ thống không có phòng họp nào.
+Đề xuất: Khi capacityError (hoặc error) đang hiện và rooms.length === 0, không hiển thị thông báo "Không có phòng họp nào.".
+2. [Trung bình] Dữ liệu khung giờ bị cũ (stale) nếu người dùng đổi ngày khi ô Số người đang lỗi
+Vị trí: RoomsView.jsx và RoomsView.jsx
+Vấn đề:
+Khi người dùng nhập giá trị không hợp lệ (ví dụ abc) rồi đổi bộ lọc ngày từ 15/03/2027 sang 16/03/2027, useEffect thoát sớm ở dòng 16 nên không gọi lại API cho ngày mới.
+Danh sách thẻ phòng bên dưới vẫn hiển thị bookedSlots của ngày cũ (15/03/2027), trong khi nhãn ngày trên thanh lọc đã là 16/03/2027 và nút Đặt phòng này cũng truyền date mới (16/03/2027).
+Đề xuất: Khi input không hợp lệ, hoặc ẩn danh sách thẻ phòng cũ (chỉ hiển thị thông báo lỗi/hướng dẫn rõ ràng để không gây nhầm lẫn dữ liệu theo ngày), hoặc vẫn tải danh sách phòng theo date mới không kèm minCapacity.
+3. [Trung bình] Gọi API liên tục theo từng ký tự gõ và gây nhấp nháy giao diện (loading flicker)
+Vị trí: RoomsView.jsx và RoomsView.jsx
+Vấn đề:
+Mỗi lần gõ 1 chữ số (ví dụ gõ 1 rồi 0 để nhập 10) đều kích hoạt fetch('/api/rooms?...') ngay lập tức mà không dùng AbortController hay debounce, và đặt setLoading(true) làm ẩn toàn bộ lưới thẻ phòng rồi thay bằng "Đang tải danh sách phòng...".
+Vì tổng số phòng rất ít và dữ liệu đã được tải theo date, việc này vừa tạo request thừa vừa làm giao diện giật/nhấp nháy khi nhập số có 2 chữ số.
+Đề xuất: Dùng AbortController để hủy request cũ khi dependency đổi, và/hoặc giữ danh sách cũ khi đang tải lại (hoặc kết hợp lọc tức thời trên client song song với tham số minCapacity ở API).
+4. [Thấp] Mất viền focus bàn phím (keyboard accessibility) ở ô nhập Số người
+Vị trí: styles.css
+Vấn đề: .capacity-input đặt outline: none; (dòng 116) nhưng .capacity-filter không có style :focus-within thay thế. Người dùng điều hướng bằng phím Tab sẽ không thấy trạng thái đang focus vào ô nhập.
+Đề xuất: Bổ sung .capacity-filter:focus-within { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(179, 18, 27, 0.15); } (hoặc dùng :focus-visible). Ngoài ra có thể gắn aria-describedby liên kết <input> với thẻ <p role="alert"> khi có lỗi.
+5. [Thấp] Edge case nhập số 0 hoặc số nguyên quá lớn (> MAX_SAFE_INTEGER)
+Vị trí: roomFilter.js
+Vấn đề:
+Nhập 0 hiện bị báo lỗi (parsed < 1). Yêu cầu trong docs/feature-request.md chỉ nêu cụ thể "Để trống thì hiện tất cả. Nhập số âm hoặc chữ thì báo lại cho người dùng"; việc chặn 0 hợp lý về mặt nghiệp vụ (cuộc họp tối thiểu 1 người) nhưng nên xác nhận lại nếu người dùng kỳ vọng 0 tương đương "tất cả".
+Nhập số nguyên dương quá lớn (ví dụ 99999999999999999999) bị Number.isSafeInteger chặn và báo "số nguyên dương (từ 1 trở lên)" — thông báo hơi chưa sát nguyên nhân thực tế (vượt giới hạn số hợp lệ), dù xác suất gặp rất thấp.
+6. [Thấp] Thiếu kiểm thử tự động cho tầng giao diện RoomsView
+Vị trí: room-filter.test.js
+Vấn đề: Bộ test mới đã bao phủ tốt parseMinCapacity và endpoint GET /api/rooms?minCapacity=..., nhưng chưa có test kiểm chứng hành vi render thực tế của RoomsView.jsx (ví dụ: không bị trắng màn hình khi nhập -5, abc, 50, hoặc tình huống chuyển 50 → 50a nêu ở mục 1).
+Đề xuất: Bổ sung kiểm thử UI/E2E (hoặc kiểm thử thủ công có checklist rõ ràng cho các kịch bản chuyển trạng thái: rỗng → 8 → 50 → 50a → đổi ngày → rỗng).
+
+Cập nhật bổ sung sau khi lệnh git log hoàn tất:
+
+Repository đang ở nhánh master, working tree sạch, commit hiện tại là ef35f1c (feat: filter rooms by capacity, gồm toàn bộ 25 file khởi tạo của dự án).
+Nội dung code trong commit ef35f1c khớp hoàn toàn với 5 file liên quan đã phân tích ở trên (roomFilter.js, index.js, RoomsView.jsx, styles.css, room-filter.test.js), nên toàn bộ 6 phát hiện và mức độ nghiêm trọng ở báo cáo review trên giữ nguyên.

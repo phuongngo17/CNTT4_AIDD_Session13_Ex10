@@ -109,6 +109,12 @@ body {
   color: var(--text);
 }
 
+.capacity-filter:focus-within {
+  border-color: var(--primary);
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .capacity-filter.invalid {
   border-color: var(--primary);
 }

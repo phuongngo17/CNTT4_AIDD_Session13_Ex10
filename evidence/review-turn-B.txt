@@ -1,0 +1,67 @@
+Báo cáo Review Commit: Lọc phòng theo số người
+1. Phạm vi & Ngữ cảnh kiểm tra
+Commit hiện tại: ef35f1c (feat: filter rooms by capacity)
+Tài liệu đối chiếu: docs/feature-request.md và AGENTS.md
+Các file liên quan đã đọc:
+src/roomFilter.js
+src/RoomsView.jsx
+server/index.js
+server/db.js
+src/styles.css
+src/main.jsx
+tests/room-filter.test.js
+Stack phát hiện: Node.js (>=22.13.0, node:http, node:sqlite, node:test), React 19 + Vite 7.
+2. Tổng hợp phát hiện
+Cao: 2 | Trung bình: 3 | Thấp: 2
+Đánh giá chung: Tính năng cơ bản đáp ứng yêu cầu chính (lọc capacity >= minCapacity, để trống hiện tất cả, validate số âm/chữ ở cả client và server bằng thông báo tiếng Việt, tuân thủ AGENTS.md), nhưng còn 2 rủi ro mức Cao về lệch dữ liệu theo ngày và nguy cơ crash trắng màn hình, cùng một số thiếu sót về UX và test biên cần khắc phục trước khi chốt.
+3. Chi tiết các phát hiện
+[Cao] 1. Dữ liệu phòng và khung giờ bị lệch ngày (stale state) khi ô lọc số người đang lỗi
+Vị trí: src/RoomsView.jsx và src/RoomsView.jsx
+Vấn đề:
+Khi minCapacityInput không hợp lệ (ví dụ -5, abc), useEffect return sớm và giữ nguyên state rooms cũ.
+Nếu người dùng đang có giá trị lỗi trong ô Số người: rồi đổi bộ lọc Ngày: (ví dụ từ 15/03/2027 sang 16/03/2027), ứng dụng không gọi lại /api/rooms cho ngày mới. Giao diện hiển thị nhãn Ngày: 16/03/2027 nhưng các thẻ phòng bên dưới vẫn hiện khung giờ đã đặt / Còn trống cả ngày của ngày 15/03/2027. Bấm Đặt phòng này sẽ truyền date mới (16/03/2027) dựa trên thông tin giờ trống sai lệch của ngày cũ.
+Ngoài ra, nếu trước đó người dùng lọc 50 (rooms đang là []) rồi gõ abc, parsedCapacity.value trở thành null nên màn hình hiển thị đồng thời thông báo lỗi nhập liệu và dòng Không có phòng họp nào. (gây hiểu nhầm là hệ thống không có phòng nào).
+Khuyến nghị:
+Khi capacityError xuất hiện, không hiển thị nhánh empty-state Không có phòng họp nào..
+Chọn một trong hai hướng nhất quán: (a) vẫn tải danh sách phòng theo date mới (bỏ qua minCapacity lỗi) để khung giờ luôn khớp ngày đang chọn, hoặc (b) tạm ẩn danh sách cũ khi input lỗi và hiển thị thông báo yêu cầu nhập lại giá trị hợp lệ.
+[Cao] 2. Nguy cơ crash trắng màn hình nếu API trả về HTTP 200 nhưng body không phải mảng JSON
+Vị trí: src/RoomsView.jsx, src/RoomsView.jsx, src/main.jsx
+Vấn đề:
+response.json().catch(() => null) trả về null nếu body không phải JSON hợp lệ (ví dụ proxy lỗi trả về HTML 200 OK). Vì response.ok là true, code gọi thẳng setRooms(null).
+Ở lần render kế tiếp, biểu thức rooms.length === 0 ném TypeError: Cannot read properties of null (reading 'length'). Do ứng dụng không có React ErrorBoundary trong src/main.jsx, toàn bộ giao diện bị trắng màn hình — vi phạm trực tiếp yêu cầu "đừng để màn hình trắng" trong docs/feature-request.md.
+Khuyến nghị: Kiểm tra if (!Array.isArray(data)) throw new Error('Không tải được danh sách phòng'); trước khi gọi setRooms(data).
+[Trung bình] 3. Hiển thị mâu thuẫn khi fetch lỗi mạng / lỗi server (error hiện cùng empty-state hoặc danh sách cũ)
+Vị trí: src/RoomsView.jsx và src/RoomsView.jsx
+Vấn đề:
+Khi gọi /api/rooms thất bại ở lần tải đầu (rooms = []), giao diện hiển thị đồng thời lỗi Không tải được danh sách phòng và dòng Không có phòng họp nào..
+Khi người dùng đang có 3 phòng rồi nhập 8 nhưng request bị lỗi mạng, giao diện vừa báo lỗi vừa tiếp tục hiện cả 3 phòng cũ (gồm Phòng Sen sức chứa 6 người), mâu thuẫn với bộ lọc đang nhập.
+Khuyến nghị: Tách rõ trạng thái hiển thị error với nhánh rooms.length === 0 (khi có error thì không render empty-state và cân nhắc không hiển thị danh sách cũ không khớp bộ lọc).
+[Trung bình] 4. Gọi API liên tục trên từng phím bấm và gây nhấp nháy giao diện khi đang gõ
+Vị trí: src/RoomsView.jsx và src/RoomsView.jsx
+Vấn đề:
+Mỗi ký tự hợp lệ người dùng gõ (ví dụ gõ 1 rồi 0 để nhập 10) đều kích hoạt ngay một fetch mới và gọi setLoading(true), làm toàn bộ .card-grid bị gỡ khỏi DOM và thay bằng Đang tải danh sách phòng..., gây nhấp nháy/nhảy bố cục liên tục.
+Request cũ chưa được hủy bằng AbortController (hiện chỉ chặn cập nhật state bằng cờ cancelled).
+Khuyến nghị: Thêm debounce ngắn (khoảng 200–300ms) cho minCapacityInput, dùng AbortController để hủy request cũ trong cleanup của useEffect, và chỉ hiện full loading placeholder ở lần tải đầu tiên.
+[Trung bình] 5. Thiếu test cho điều kiện biên bằng (capacity === minCapacity) và thiếu test giao diện RoomsView
+Vị trí: tests/room-filter.test.js
+Vấn đề:
+Dữ liệu seed trong server/db.js có 3 phòng với sức chứa 6, 10, 20, nhưng bộ test chỉ kiểm tra minCapacity=8 và minCapacity=50. Nếu câu truy vấn ở server/index.js bị sai thành capacity > ? thay vì capacity >= ?, toàn bộ test hiện tại vẫn pass.
+Chưa có test cho nhánh GET /api/rooms?minCapacity=8 không kèm date (server/index.js), minCapacity chỉ gồm khoảng trắng (%20%20), số vượt Number.MAX_SAFE_INTEGER, và chưa có test UI/E2E cho RoomsView để đảm bảo không bị trắng màn hình khi nhập sai.
+Khuyến nghị: Bổ sung test biên minCapacity=6, 10, 20, test nhánh không có date, test số quá lớn, và test render/tương tác cho RoomsView.
+[Thấp] 6. Mất chỉ báo focus bàn phím và thiếu aria-describedby trên ô lọc số người
+Vị trí: src/styles.css và src/RoomsView.jsx
+Vấn đề:
+.capacity-input đặt outline: none (src/styles.css) nhưng .capacity-filter không có :focus-within, khiến người dùng nhấn Tab không thấy dấu hiệu focus.
+<input> có aria-invalid nhưng chưa có aria-describedby liên kết với id của <p role="alert">.
+Khuyến nghị: Thêm style .capacity-filter:focus-within và gắn id + aria-describedby cho thông báo lỗi.
+[Thấp] 7. Thông báo lỗi cho số nguyên quá lớn chưa sát thực tế và bỏ qua tham số minCapacity lặp trên query string
+Vị trí: src/roomFilter.js và server/index.js
+Vấn đề:
+Nhập số nguyên dương vượt Number.MAX_SAFE_INTEGER (ví dụ 99999999999999999) trả về thông báo "Vui lòng nhập số người dự họp là số nguyên dương (từ 1 trở lên)." — dễ gây bối rối vì giá trị nhập vẫn là số nguyên dương.
+Ở backend, url.searchParams.get('minCapacity') chỉ đọc giá trị đầu tiên nếu URL chứa tham số lặp (ví dụ ?minCapacity=8&minCapacity=abc vẫn trả về 200 thay vì 400).
+Khuyến nghị: Cân nhắc thông báo riêng cho số vượt giới hạn cho phép (hoặc giới hạn số chữ số hợp lý), và kiểm tra searchParams.getAll('minCapacity') nếu cần xử lý chặt query trùng.
+4. Trạng thái kiểm tra (Test)
+Lệnh đã chạy: npm test (node --test)
+Kết quả thực tế:
+Passed: 10/34 test (toàn bộ 7 unit test trong tests/date.test.js và toàn bộ 3 unit test parseMinCapacity trong tests/room-filter.test.js).
+Failed / Cancelled do môi trường: 10 fail + 14 cancelled thuộc các suite API (tests/booking.api.test.js, tests/room-filter.test.js phần GET /api/rooms, tests/safety.api.test.js) với lỗi fetch failed / Server did not become healthy within 5000ms do môi trường chạy giới hạn kết nối/bind cổng local giữa các tiến trình. Chưa sửa bất kỳ file nào trong repository.
